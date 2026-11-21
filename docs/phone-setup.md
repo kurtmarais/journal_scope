@@ -69,7 +69,8 @@ CiteScore quartiles need institutional access. Elsevier grants it to requests fr
 3. In the Worker's **Settings → Build**, on the **Production** tab:
    - **Disable builds** must be **off**. When it is on, pushes are ignored and **Retry** only rebuilds the old commit.
    - Under **Variables and secrets**, add `SKIP_DEPENDENCY_INSTALL` = `1`. Without it, Cloudflare installs the desktop app's Python packages (PySide6 and Playwright, several hundred MB) before every build. Variables on the **Previews Base** tab don't apply to production builds.
-4. Deploy. You get an address like `https://journal-scope.<you>.workers.dev`. Every push to that branch redeploys it; the build log should end with asset files being uploaded and `Success! Build completed`.
+4. Keep Supabase from pausing: Supabase's free plan pauses a project after about a week without activity. The Worker pings it every three days if it knows where to: in the Worker's **Settings → Variables and Secrets** (the runtime ones, not the build ones), add `SUPABASE_URL` (the Project URL) and `SUPABASE_KEY` (the publishable key, `sb_publishable_…`). Each ping appears under the Worker's **Logs** / cron events as `Supabase keep-alive: ok`.
+5. Deploy. You get an address like `https://journal-scope.<you>.workers.dev`. Every push to that branch redeploys it; the build log should end with asset files being uploaded and `Success! Build completed`.
 
 Optional: protect the address with **Zero Trust → Access** (allow only your email), as with Sidebar.
 

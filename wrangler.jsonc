@@ -1,11 +1,19 @@
 // Cloudflare Workers deployment for the phone app: serves the static files in
-// web/ (no server code). Used when the repo is connected via Workers & Pages ->
-// Create -> Import a repository. Deploy command: npx wrangler deploy
+// web/ and, every three days, pings Supabase so the free project isn't paused
+// for inactivity (worker/keepalive.js). Used when the repo is connected via
+// Workers & Pages -> Create -> Import a repository. Deploy command: npx wrangler deploy
 {
   "name": "journal-scope",
+  "main": "worker/keepalive.js",
   "compatibility_date": "2025-10-01",
   "assets": {
     "directory": "./web",
+    "binding": "ASSETS",
     "not_found_handling": "single-page-application"
-  }
+  },
+  "triggers": {
+    "crons": ["23 4 */3 * *"]
+  },
+  // SUPABASE_URL and SUPABASE_KEY are set in the Cloudflare dashboard; keep them on each deploy.
+  "keep_vars": true
 }
