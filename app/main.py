@@ -133,8 +133,11 @@ async def redo_report(uid: str, live: bool = False) -> dict:
     if old is None:
         raise HTTPException(404, "Report not found.")
     missing = [k for k in REPORT_SECTIONS if k not in (old.get("sources") or {})]
-    if missing and set(missing) <= QUICK_SECTIONS:   # only quick sections are new: add them, don't re-run every source
-        rep = await add_quick_sections(old, missing)
+    # quick sections that failed last time are tried again too
+    retry = [k for k in QUICK_SECTIONS if ((old.get("sources") or {}).get(k) or {}).get("status") == "error"]
+    todo = missing + [k for k in retry if k not in missing]
+    if todo and set(todo) <= QUICK_SECTIONS and not (live and not missing):   # add them, don't re-run every source
+        rep = await add_quick_sections(old, todo)
         app.state.db.add_report(rep, uid=uid, keep_created=True)
         app.state.on_report(uid)
         rep = app.state.db.get_report(uid)
@@ -181,9 +184,7 @@ async def add_quick_sections(report: dict, missing: list[str]) -> dict:
             urls = [ident.get("homepage"), *(((src.get("journal_site") or {}).get("data") or {}).get("pages_checked") or []),
                     *(((src.get("guidelines") or {}).get("data") or {}).get("pages_checked") or [])]
             res = await app.state.watch.hijacked_check(issns, [u for u in urls if u])
-        if res["status"] == "error":
-            raise HTTPException(502, res["error"])
-        rep["sources"][key] = res
+        rep["sources"][key] = res   # a failed check is kept with its error (shown in the report), not allowed to block the rest
     rep["glance"] = _glance(rep)
     return rep
 

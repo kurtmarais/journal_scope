@@ -225,3 +225,54 @@ def test_update_older_reports(tmp_path, monkeypatch):
             assert rep["sources"]["sjr"]["data"]["quartile"] == "Q1" and rep["glance"][0]["label"] == "SJR quartile 2025"
     finally:
         main.app.state.db = None
+
+
+def test_update_keeps_going_when_one_quick_check_fails(tmp_path, monkeypatch):
+    """A failing check (e.g. the Scopus list can't be downloaded) is stored with its error; the report is no longer 'older'."""
+    from fastapi.testclient import TestClient
+
+    import app.main as main
+    from app.sources import source_result
+    from app.util import REPORT_SECTIONS
+
+    async def disc_fails(self, issns, title):
+        return source_result("Scopus discontinued titles", "error", error="No discontinued-titles sheet in the Scopus list")
+
+    async def hij_ok(self, issns, urls):
+        return source_result("Hijacked journal check", "not_found", note="Not on the list.")
+
+    async def retr_ok(fetcher, issns):
+        return source_result("Retractions (Crossref)", "found", data={"retracted": 0, "recent": 0, "recent_years": 5,
+                                                                     "concerns": 0, "by_year": {}, "capped": False})
+
+    from app.sources import retractions, watchlists
+    monkeypatch.setattr(watchlists.WatchLists, "discontinued_check", disc_fails)
+    monkeypatch.setattr(watchlists.WatchLists, "hijacked_check", hij_ok)
+    monkeypatch.setattr(retractions, "lookup", retr_ok)
+    main.app.state.db = Database(tmp_path / "h.db")
+    main.app.state.lists_dir = tmp_path
+    db = main.app.state.db
+    old = {"query": "1532-0464", "glance": [], "identity": {"title": "JBI", "issns": ["1532-0464"]},
+           "sources": {k: {"status": "skipped", "data": {}} for k in REPORT_SECTIONS
+                       if k not in ("discontinued", "hijacked", "retractions")}}
+    uid = db.add_report(old)
+    try:
+        with TestClient(main.app) as c:
+            assert c.get("/api/refresh").json()["outdated"] == 1
+            rep = c.post(f"/api/history/{uid}/refresh").json()
+            assert rep["sources"]["discontinued"]["status"] == "error" and rep["sources"]["retractions"]["status"] == "found"
+            assert c.get("/api/refresh").json()["outdated"] == 0          # no longer 'older'
+            assert c.get("/api/history").json()[0]["outdated"] is False
+            # the failed check is tried again on the next update
+            async def disc_ok(self, issns, title):
+                return source_result("Scopus discontinued titles", "not_found", note="Not on the list.")
+            monkeypatch.setattr(watchlists.WatchLists, "discontinued_check", disc_ok)
+            c.post("/api/refresh", json={"all": True})
+            import time
+            for _ in range(50):
+                if not c.get("/api/refresh").json()["running"]:
+                    break
+                time.sleep(0.05)
+            assert db.get_report(uid)["sources"]["discontinued"]["status"] == "not_found"
+    finally:
+        main.app.state.db = None
