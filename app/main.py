@@ -22,7 +22,7 @@ from .fetch import Fetcher
 from .lists import LocalLists
 from .paths import default_data_dir
 from .report import _glance, build_report, partial_report
-from .sources import issn_portal, sjr
+from .sources import issn_portal, retractions, sjr, watchlists
 from .storage import Database
 from .util import REPORT_SECTIONS, normalise_title, refresh_query
 
@@ -41,6 +41,7 @@ async def lifespan(app: FastAPI):
     lists_dir = getattr(app.state, "lists_dir", None) or default_data_dir() / "lists"
     app.state.lists = LocalLists(app.state.fetcher, lists_dir)
     app.state.sjr = sjr.SjrList(app.state.fetcher, lists_dir, download=app.state.download)
+    app.state.watch = watchlists.WatchLists(app.state.fetcher, lists_dir, download=app.state.download)
     yield
     await app.state.fetcher.close()
 
@@ -73,7 +74,8 @@ async def run_lookup(q: str, sid: str | None = None, site: str | None = None) ->
             results[k] = result
 
     return await build_report(app.state.fetcher, q, source_id=sid, site_url=site, scopus_key=key, scopus_token=token,
-                              progress=on_progress, openalex_key=app.state.openalex_key(), sjr_list=app.state.sjr)
+                              progress=on_progress, openalex_key=app.state.openalex_key(), sjr_list=app.state.sjr,
+                              watch=app.state.watch)
 
 
 @app.get("/")
@@ -146,7 +148,7 @@ async def redo_report(uid: str, live: bool = False) -> dict:
     else:
         key, token = app.state.scopus_credentials()
         rep = await build_report(app.state.fetcher, q, scopus_key=key, scopus_token=token,
-                                 openalex_key=app.state.openalex_key(), sjr_list=app.state.sjr)
+                                 openalex_key=app.state.openalex_key(), sjr_list=app.state.sjr, watch=app.state.watch)
     if rep.get("candidates"):
         raise HTTPException(409, f"“{q}” now matches several journals; search for it by ISSN instead.")
     app.state.db.add_report(rep, uid=uid, keep_created=True)
@@ -156,7 +158,7 @@ async def redo_report(uid: str, live: bool = False) -> dict:
     return rep
 
 
-QUICK_SECTIONS = {"sjr", "issn"}   # sections that take a second to add to an existing report
+QUICK_SECTIONS = {"sjr", "issn", "discontinued", "hijacked", "retractions"}   # quick to add to an existing report
 
 
 async def add_quick_sections(report: dict, missing: list[str]) -> dict:
@@ -168,8 +170,17 @@ async def add_quick_sections(report: dict, missing: list[str]) -> dict:
     for key in missing:
         if key == "sjr":
             res = await sjr.lookup(app.state.sjr, issns, ident.get("title"))
-        else:
+        elif key == "issn":
             res = await issn_portal.lookup(app.state.fetcher, issns[0] if issns else None)
+        elif key == "discontinued":
+            res = await app.state.watch.discontinued_check(issns, ident.get("title"))
+        elif key == "retractions":
+            res = await retractions.lookup(app.state.fetcher, issns)
+        else:   # hijacked: the web addresses this report used
+            src = rep["sources"]
+            urls = [ident.get("homepage"), *(((src.get("journal_site") or {}).get("data") or {}).get("pages_checked") or []),
+                    *(((src.get("guidelines") or {}).get("data") or {}).get("pages_checked") or [])]
+            res = await app.state.watch.hijacked_check(issns, [u for u in urls if u])
         if res["status"] == "error":
             raise HTTPException(502, res["error"])
         rep["sources"][key] = res
@@ -305,6 +316,20 @@ async def refmatch(body: dict = Body(...)):
     except Exception as exc:
         errors["sjr"] = str(exc)
     return {**app.state.lists.match(issns, titles), "sjr": rows, "errors": errors}
+
+
+async def flag_rows() -> tuple[str, str, list[dict]]:
+    """(version, source, rows) of the Scopus-discontinued and hijacked-journal lists, for the phone's copy."""
+    w = app.state.watch
+    await w.ensure_hijacked()
+    await w.ensure_discontinued()
+    if w.hijacked is None and w.discontinued is None:
+        raise RuntimeError("; ".join(w.errors.values()) or "lists not available")
+    rows = watchlists.phone_rows(w.discontinued, w.hijacked, w.sheet)
+    version = f"{len(w.discontinued or [])} discontinued, {len(w.hijacked or [])} hijacked"
+    if w.errors:
+        version += " (" + "; ".join(f"{k}: {v}" for k, v in w.errors.items()) + ")"
+    return version, f"{watchlists.SCOPUS_PAGE} + {watchlists.HIJACK_PAGE}", rows
 
 
 async def sjr_rows() -> tuple[str, str, list[dict]]:

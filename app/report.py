@@ -8,7 +8,8 @@ from datetime import date
 import time
 
 from .fetch import Fetcher
-from .sources import ERROR, FOUND, apc, crest, guidelines, issn_portal, journal_site, kanalregister, sanlic, scopus, sjr, source_result
+from .sources import ERROR, FOUND, apc, crest, guidelines, issn_portal, journal_site, kanalregister, output, retractions, sanlic, scopus, sjr, source_result
+from .sources import watchlists
 from .util import looks_like_issn, normalise_issn, report_title
 
 
@@ -93,14 +94,50 @@ def _glance(report: dict) -> list[dict]:
         m = j["data"].get("metrics", {}).get(key)
         if m:
             out.append({"label": m["label"], "value": m["value"], "tone": "neutral", "source": "journal_site"})
-    if indexed:
-        out.append(indexed)
+    # Order: the two quartile tiles, then warnings, then the rest, then other findings, "Indexed in Scopus" last.
+    extra = integrity_tiles(report)
     isr = report["sources"].get("issn") or {}
     if isr.get("status") == "not_found":   # only shown when something is wrong with the ISSN itself
         bad = (isr.get("data") or {}).get("invalid")
-        out.insert(0, {"label": "ISSN", "value": "Not a valid ISSN (typo?)" if bad else "No record in the ISSN register",
-                       "tone": "bad" if bad else "warn", "source": "issn"})
-    return out
+        extra.insert(0, {"label": "ISSN", "value": "Not a valid ISSN (typo?)" if bad else "No record in the ISSN register",
+                         "tone": "bad" if bad else "warn", "source": "issn"})
+    alerts = [t for t in extra if t["tone"] in ("bad", "warn")]
+    info = [t for t in extra if t not in alerts]
+    quart = [t for t in out if t["source"] == "sjr" or t["label"].startswith("CiteScore")]
+    rest = [t for t in out if t not in quart]
+    return quart + alerts + rest + info + ([indexed] if indexed else [])
+
+
+def integrity_tiles(report: dict) -> list[dict]:
+    """Warning signs: Scopus discontinuation, hijacked copies, retractions, output surge; and the peer review type."""
+    s = report.get("sources") or {}
+    found = lambda k: (s.get(k) or {}).get("data") if (s.get(k) or {}).get("status") == FOUND else None   # noqa: E731
+    tiles: list[dict] = []
+    d = found("discontinued")
+    if d:
+        value = "Discontinued" + (f" ({d['when']})" if d.get("when") else "") + (f": {d['reason']}" if d.get("reason") else "")
+        tiles.append({"label": "Scopus", "value": value, "tone": "bad", "source": "discontinued"})
+    h = found("hijacked")
+    if h:
+        tiles.append({"label": "Hijacked journal", "tone": "bad" if h.get("fake_site_used") else "warn", "source": "hijacked",
+                      "value": "The web address found is a fake copy" if h.get("fake_site_used")
+                      else f"Fake copies exist ({len(h.get('fake_urls') or [])}); use the original site"})
+    oa = ((found("apc") or {}).get("openalex") or {})
+    g = output.growth(oa.get("counts_by_year"))
+    r = found("retractions")
+    if r is not None:
+        n, recent = r.get("retracted", 0), r.get("recent", 0)
+        rate = recent / g["recent_total"] if g and g.get("recent_total") else None
+        tone = "good" if n == 0 else "bad" if recent >= 10 or (rate is not None and rate >= 0.01) else "warn" if recent else "neutral"
+        value = "None found" if n == 0 else f"{n}{'+' if r.get('capped') else ''} ({recent} in the last {r.get('recent_years', 5)} years)"
+        tiles.append({"label": "Retracted articles", "value": value, "tone": tone, "source": "retractions"})
+    if g and g.get("flag"):
+        tiles.append({"label": "Papers per year", "tone": "bad" if g["flag"] == "surge" else "warn", "source": "openalex",
+                      "value": f"{g['last']:,} in {g['last_year']}, ×{g['ratio']} since {g['base_year']}"})
+    rv = ((s.get("guidelines") or {}).get("data") or {}).get("review")
+    if rv:
+        tiles.append({"label": "Peer review", "value": rv["types"][0], "tone": "neutral", "source": "guidelines"})
+    return tiles
 
 
 def _price(p: dict) -> str:
@@ -133,10 +170,11 @@ def apc_tile(report: dict) -> dict | None:
 
 
 # Longest wait per source before it is reported as not answering (seconds).
-LIMITS = {"scopus": 30, "crest": 30, "sanlic": 90, "apc": 25, "kanalregister": 60, "journal_site": 75, "guidelines": 60, "sjr": 120, "issn": 20}
+LIMITS = {"scopus": 30, "crest": 30, "sanlic": 90, "apc": 25, "kanalregister": 60, "journal_site": 75, "guidelines": 60, "sjr": 120, "issn": 20, "discontinued": 150, "hijacked": 40, "retractions": 25}
 NAMES = {"scopus": scopus.NAME, "crest": crest.NAME, "sanlic": sanlic.NAME, "apc": apc.NAME,
          "kanalregister": kanalregister.NAME, "journal_site": journal_site.NAME,
-         "guidelines": guidelines.NAME, "sjr": sjr.NAME, "issn": issn_portal.NAME}
+         "guidelines": guidelines.NAME, "sjr": sjr.NAME, "issn": issn_portal.NAME,
+         "discontinued": watchlists.SCOPUS_NAME, "hijacked": watchlists.HIJACK_NAME, "retractions": retractions.NAME}
 
 
 async def _timed(key: str, coro, timings: dict, progress):
@@ -178,6 +216,7 @@ async def build_report(
     progress=lambda key, state, result=None: None,
     openalex_key: str | None = None,
     sjr_list=None,
+    watch=None,
 ) -> dict:
     query = (query or "").strip()
     issn = normalise_issn(query) if looks_like_issn(query) else None
@@ -217,7 +256,8 @@ async def build_report(
     if candidates:  # ambiguous title: let the user choose before querying the rest
         if early_kanal:
             early_kanal.cancel()
-        for key in ("crest", "kanalregister", "sanlic", "journal_site", "apc", "guidelines", "sjr", "issn"):
+        for key in ("crest", "kanalregister", "sanlic", "journal_site", "apc", "guidelines", "sjr", "issn",
+                    "discontinued", "hijacked", "retractions"):
             report["sources"][key] = {"source": key, "status": "skipped", "data": {}, "note": "Choose a journal first."}
         report["identity"] = {"title": None, "issns": [], "publisher": None}
         report["glance"] = []
@@ -268,7 +308,22 @@ async def build_report(
             ids = k["data"].get("issns", []) if k["status"] == FOUND else []
         return await _timed("issn", issn_portal.lookup(fetcher, ids[0] if ids else None), timings, progress)
 
-    crest_r, sanlic_r, site_r, apc_r, guide_r, sjr_r, issn_r = await asyncio.gather(
+    async def ids_when_ready():
+        ids = list(issns)
+        if not ids:   # title search without Scopus: Kanalregister may know the ISSN
+            k = await kanal_task
+            ids = k["data"].get("issns", []) if k["status"] == FOUND else []
+        return ids
+
+    async def discontinued_when_ready():
+        if watch is None:
+            return source_result(watchlists.SCOPUS_NAME, "skipped", note="Not checked here.")
+        return await _timed("discontinued", watch.discontinued_check(await ids_when_ready(), search_title), timings, progress)
+
+    async def retractions_when_ready():
+        return await _timed("retractions", retractions.lookup(fetcher, await ids_when_ready()), timings, progress)
+
+    crest_r, sanlic_r, site_r, apc_r, guide_r, sjr_r, issn_r, disc_r, retr_r = await asyncio.gather(
         _timed("crest", crest.lookup(fetcher, search_title, issns), timings, progress),
         _timed("sanlic", sanlic.lookup(fetcher, search_title, issns), timings, progress),
         site_after_kanal(kanal_task),
@@ -276,6 +331,8 @@ async def build_report(
         guidelines_after_kanal(kanal_task),
         sjr_when_ready(),
         issn_record(),
+        discontinued_when_ready(),
+        retractions_when_ready(),
     )
     kanal_r = await kanal_task
 
@@ -288,7 +345,7 @@ async def build_report(
 
     report["sources"].update(
         {"crest": crest_r, "kanalregister": kanal_r, "sanlic": sanlic_r, "journal_site": site_r, "apc": apc_r,
-         "guidelines": guide_r, "sjr": sjr_r, "issn": issn_r}
+         "guidelines": guide_r, "sjr": sjr_r, "issn": issn_r, "discontinued": disc_r, "retractions": retr_r}
     )
     report["identity"] = {
         "title": title,
@@ -298,5 +355,10 @@ async def build_report(
         "homepage": homepage or kd.get("homepage"),
     }
     report["identity"]["title"] = report_title(report)   # the journal's name, not the ISSN searched
+    # Hijacked check last: it compares the web addresses the report used with the list of fake sites.
+    urls = [u for u in [site_url, report["identity"].get("homepage"), *(site_r["data"].get("pages_checked") or []),
+                        *(guide_r["data"].get("pages_checked") or [])] if u]
+    report["sources"]["hijacked"] = (await _timed("hijacked", watch.hijacked_check(issns, urls), timings, progress)
+                                     if watch is not None else source_result(watchlists.HIJACK_NAME, "skipped", note="Not checked here."))
     report["glance"] = _glance(report)
     return report

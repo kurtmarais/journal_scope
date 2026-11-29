@@ -371,7 +371,8 @@ function siteCard(r) {
 // Sections of a full report, with the name used when telling the user what an older report lacks.
 // Keep in step with REPORT_SECTIONS in app/util.py.
 export const REPORT_SECTIONS = { scopus: "Scopus", crest: "CREST", kanalregister: "Kanalregister", sanlic: "SANLiC",
-  journal_site: "journal statistics", apc: "APC", guidelines: "word and page limits", sjr: "SJR quartile", issn: "ISSN register" };
+  journal_site: "journal statistics", apc: "APC", guidelines: "word and page limits", sjr: "SJR quartile", issn: "ISSN register",
+  discontinued: "Scopus discontinued check", hijacked: "hijacked-journal check", retractions: "retractions" };
 
 export function missingSections(report) {
   const s = (report && report.sources) || {};
@@ -395,11 +396,147 @@ function limitsCard(report) {
         h("td", { class: "ctx" }, `“${l.text}”`))))));
     body.push(h("p", { class: "note" }, "Limits often differ by article type; check the row's wording and the section it sits under."));
   }
+  if (d.review) {
+    body.unshift(kv([["Peer review", [h("strong", {}, d.review.types.join(" · ")), h("div", { class: "ctx" }, `“${d.review.text}”`)]]]));
+  }
   const guide = d.guidelines_url || (templateLinks(report).find((l) => /guidelines/i.test(l.label)) || {}).url;
   if (guide && !r.url) body.push(h("p", { class: "src" }, link(guide, "Open the author guidelines")));
-  const chip = r.status === "found" ? [`${limits.length} stated`, "neutral"] : r.status === "not_found" ? ["None stated", "neutral"] : undefined;
-  return card("Word and page limits", "Length limits for submissions, as stated in the journal's author guidelines.", r, body,
+  const chip = r.status === "found" ? [limits.length ? `${limits.length} stated` : "No limits stated", "neutral"]
+    : r.status === "not_found" ? ["None stated", "neutral"] : undefined;
+  return card("Word limits and peer review", "Length limits and the kind of peer review, as stated in the journal's author guidelines.", r, body,
     { site: "author guidelines", wide: true, chip });
+}
+
+// ------------------------------------------------------------ warning signs
+// Mirrors app/sources/output.py, retractions.py and watchlists.py, and integrity_tiles in app/report.py.
+const SCOPUS_POLICY = "https://www.elsevier.com/products/scopus/content/content-policy-and-selection";
+const HIJACK_PAGE = "https://retractionwatch.com/the-retraction-watch-hijacked-journal-checker/";
+
+export function outputGrowth(countsByYear, today = new Date()) {
+  const yearNow = today.getFullYear();
+  const counts = {};
+  for (const c of countsByYear || []) if (c.year) counts[Number(c.year)] = Number(c.works_count || 0);
+  const full = Object.keys(counts).map(Number).filter((y) => y < yearNow).sort((a, b) => a - b);
+  if (!full.length) return null;
+  const last = full[full.length - 1], baseYear = last - 2, base = counts[baseYear], n = counts[last];
+  const ratio = base ? Math.round((n / base) * 10) / 10 : null;
+  const flag = ratio && n >= 100 ? (ratio >= 3 ? "surge" : ratio >= 2 ? "rapid" : null) : null;
+  let recentTotal = 0;
+  for (let y = last - 4; y <= last; y++) recentTotal += counts[y] || 0;
+  return { years: full.slice(-6).map((y) => ({ year: y, papers: counts[y] })), last_year: last, last: n,
+    base_year: baseYear, base: base ?? null, ratio, flag, recent_total: recentTotal };
+}
+
+export function retractionsSummary(message, today = new Date()) {
+  const yearNow = today.getFullYear();
+  const retracted = new Map(), concerns = new Set();
+  for (const item of (message && message.items) || []) {
+    for (const u of item["update-to"] || []) {
+      const doi = (u.DOI || "").toLowerCase();
+      if (!doi) continue;
+      const when = (((u.updated || {})["date-parts"] || [[null]])[0] || [null])[0];
+      if (u.type === "retraction") retracted.set(doi, Math.max(retracted.get(doi) || 0, when || 0) || null);
+      else if (u.type === "expression_of_concern") concerns.add(doi);
+    }
+  }
+  const byYear = {};
+  for (const y of retracted.values()) if (y) byYear[y] = (byYear[y] || 0) + 1;
+  const recent = [...retracted.values()].filter((y) => y && y >= yearNow - 4).length;
+  return { retracted: retracted.size, recent, recent_years: 5, concerns: [...concerns].filter((d) => !retracted.has(d)).length,
+    by_year: byYear, capped: ((message && message["total-results"]) || 0) > 1000 };
+}
+
+const hostOf = (u) => {
+  try { return new URL(/\/\//.test(u) ? u : "http://" + u).hostname.toLowerCase().replace(/^www\./, ""); } catch { return ""; }
+};
+
+/** Sources for the phone's quick check from ref_flags rows (kind 'discontinued' / 'hijacked'). */
+export function flagSources(rows, listMeta, issns, urls) {
+  if (!listMeta) {
+    const skipped = { status: "skipped", data: {}, note: "The warning lists haven't been loaded for the phone yet. On the PC: Settings → Refresh phone lists now." };
+    return { discontinued: { ...skipped, url: SCOPUS_POLICY }, hijacked: { ...skipped, url: HIJACK_PAGE } };
+  }
+  const want = new Set(issns || []);
+  const disc = (rows || []).find((r) => r.kind === "discontinued" && (r.issns || []).some((i) => want.has(i)));
+  const hosts = new Set((urls || []).map(hostOf).filter(Boolean));
+  const fakes = (rows || []).filter((r) => r.kind === "hijacked" && ((r.issns || []).some((i) => want.has(i)) || hosts.has((r.data || {}).host)));
+  const used = fakes.some((r) => hosts.has((r.data || {}).host));
+  return {
+    discontinued: disc ? { status: "found", url: SCOPUS_POLICY, data: { title: disc.title, issns: disc.issns, ...(disc.data || {}) } }
+      : { status: "not_found", url: SCOPUS_POLICY, data: {}, note: "Not on Scopus's list of discontinued titles." },
+    hijacked: fakes.length ? { status: "found", url: HIJACK_PAGE, data: { fake_site_used: used, fake_urls: fakes.map((r) => r.data.url).slice(0, 10),
+      original_url: (fakes.find((r) => r.data.original_url) || { data: {} }).data.original_url || null, original_title: fakes[0].data.original || null } }
+      : { status: "not_found", url: HIJACK_PAGE, data: {}, note: "Not on Retraction Watch's list of hijacked journals." },
+  };
+}
+
+export function retractionsSource(issn, message, error) {
+  const url = issn ? `https://search.crossref.org/search/works?q=${issn}&from_ui=yes` : null;
+  if (!issn) return { status: "skipped", data: {}, note: "No ISSN to look retractions up with." };
+  if (error) return { status: "error", data: {}, url, error };
+  return { status: "found", url, data: retractionsSummary(message) };
+}
+
+/** Same tiles as integrity_tiles() in app/report.py. */
+export function integrityTiles(report) {
+  const s = report.sources || {};
+  const found = (k) => (s[k] && s[k].status === "found" ? s[k].data || {} : null);
+  const tiles = [];
+  const d = found("discontinued");
+  if (d) tiles.push({ label: "Scopus", tone: "bad", source: "discontinued",
+    value: "Discontinued" + (d.when ? ` (${d.when})` : "") + (d.reason ? `: ${d.reason}` : "") });
+  const hj = found("hijacked");
+  if (hj) tiles.push({ label: "Hijacked journal", tone: hj.fake_site_used ? "bad" : "warn", source: "hijacked",
+    value: hj.fake_site_used ? "The web address found is a fake copy" : `Fake copies exist (${(hj.fake_urls || []).length}); use the original site` });
+  const oa = ((found("apc") || {}).openalex) || {};
+  const g = outputGrowth(oa.counts_by_year);
+  const r = found("retractions");
+  if (r) {
+    const n = r.retracted || 0, recent = r.recent || 0;
+    const rate = g && g.recent_total ? recent / g.recent_total : null;
+    const tone = n === 0 ? "good" : recent >= 10 || (rate != null && rate >= 0.01) ? "bad" : recent ? "warn" : "neutral";
+    tiles.push({ label: "Retracted articles", tone, source: "retractions",
+      value: n === 0 ? "None found" : `${n}${r.capped ? "+" : ""} (${recent} in the last ${r.recent_years || 5} years)` });
+  }
+  if (g && g.flag) tiles.push({ label: "Papers per year", tone: g.flag === "surge" ? "bad" : "warn", source: "openalex",
+    value: `${g.last.toLocaleString("en-US")} in ${g.last_year}, ×${g.ratio} since ${g.base_year}` });
+  const rv = ((s.guidelines || {}).data || {}).review;
+  if (rv) tiles.push({ label: "Peer review", value: rv.types[0], tone: "neutral", source: "guidelines" });
+  return tiles;
+}
+
+function warningsCard(report) {
+  const s = report.sources || {};
+  const g = outputGrowth((((s.apc || {}).data || {}).openalex || {}).counts_by_year);
+  if (!s.discontinued && !s.hijacked && !s.retractions && !g) return null;   // reports made before these checks
+  const st = (src, ok, bad) => !src ? "" : src.status === "found" ? bad(src.data || {}) : src.status === "not_found" ? ok
+    : src.status === "error" ? h("span", { class: "err" }, src.error || "failed") : h("span", { class: "ctx" }, src.note || "Not checked");
+  const rows = [
+    ["Scopus", st(s.discontinued, tag("Not discontinued", "good"), (d) => [tag("Discontinued", "bad"),
+      " ", [d.when, d.reason].filter(Boolean).join(" · "), h("div", { class: "ctx" }, "Scopus stopped indexing this journal after re-evaluating it; articles after that date are not indexed.")])],
+    ["Hijacked copies", st(s.hijacked, tag("None known", "good"), (d) => [
+      tag(d.fake_site_used ? "The address found is fake" : "Fake copies exist", d.fake_site_used ? "bad" : "warn"),
+      h("div", { class: "ctx" }, "Fake sites: ", join((d.fake_urls || []).map((u) => u.replace(/^https?:\/\//, "")), ", ")),
+      d.original_url ? h("div", {}, "Submit only through the original: ", link(d.original_url, d.original_url.replace(/^https?:\/\//, ""))) : null])],
+    ["Retracted articles", st(s.retractions, "", (d) => d.retracted ? [
+      h("strong", {}, `${d.retracted}${d.capped ? "+" : ""}`), ` in total, ${d.recent} in the last ${d.recent_years || 5} years`,
+      d.concerns ? h("span", { class: "ctx" }, ` · ${d.concerns} expression${d.concerns > 1 ? "s" : ""} of concern`) : null,
+      Object.keys(d.by_year || {}).length ? h("div", { class: "ctx" }, "By year: " + Object.entries(d.by_year).map(([y, n]) => `${y}: ${n}`).join(" · ")) : null]
+      : "None found" + (d.concerns ? ` (${d.concerns} expression${d.concerns > 1 ? "s" : ""} of concern)` : ""))],
+  ].filter(([, v]) => v !== "");
+  const body = [kv(rows)];
+  if (g) {
+    body.push(kv([["Papers per year", h("span", { class: "growth" },
+      join(g.years.map((y) => h("span", { class: "nowrap" }, `${y.year}: `, h("strong", {}, y.papers.toLocaleString("en-US")))), " · "))]]));
+    if (g.flag) body.push(h("p", { class: g.flag === "surge" ? "err" : "note" },
+      `Output went from ${(g.base || 0).toLocaleString("en-US")} in ${g.base_year} to ${g.last.toLocaleString("en-US")} in ${g.last_year} (×${g.ratio}). `
+      + "Sudden growth like this often comes before an index re-evaluates a journal."));
+  }
+  const bad = integrityTiles(report).filter((t) => t.tone === "bad" && t.label !== "Peer review").length;
+  const warn = integrityTiles(report).filter((t) => t.tone === "warn").length;
+  const chip = bad ? [`${bad} warning${bad > 1 ? "s" : ""}`, "bad"] : warn ? ["Check", "warn"] : ["None found", "good"];
+  return card("Warning signs", "Signs an indexed journal may still be a poor choice: dropped from Scopus, fake copies, retractions, sudden growth.",
+    { status: "found" }, body, { wide: true, chip });
 }
 
 // ------------------------------------------------------------------ APC
@@ -409,7 +546,8 @@ export function apcFromSources(openalexSource, doajResult) {
   const data = {};
   if (openalexSource) {
     data.openalex = { apc_usd: openalexSource.apc_usd ?? null, is_oa: !!openalexSource.is_oa, url: openalexSource.id || null,
-      prices: (openalexSource.apc_prices || []).filter((p) => p.price != null).map((p) => ({ price: p.price, currency: p.currency })) };
+      prices: (openalexSource.apc_prices || []).filter((p) => p.price != null).map((p) => ({ price: p.price, currency: p.currency })),
+      counts_by_year: (openalexSource.counts_by_year || []).filter((c) => c.year).map((c) => ({ year: c.year, works_count: c.works_count })) };
   }
   if (doajResult) {
     const b = doajResult.bibjson || {};
@@ -551,7 +689,8 @@ export function orderGlance(glance) {
 export function glanceTiles(glance) {
   const tile = (g) => h("div", { class: `tile ${g.tone}` },
     h("div", { class: "l" }, g.label), h("div", { class: "v" }, g.value),
-    h("div", { class: "s" }, { sjr: "SCImago", journal_site: "journal site", issn: "ISSN register" }[g.source] || g.source.replace("_", " ")));
+    h("div", { class: "s" }, { sjr: "SCImago", journal_site: "journal site", issn: "ISSN register", discontinued: "Scopus list",
+      hijacked: "Retraction Watch", retractions: "Crossref", openalex: "OpenAlex", guidelines: "author guidelines" }[g.source] || g.source.replace("_", " ")));
   const { quart, rest } = orderGlance(glance);
   return h("div", { class: "glance" }, [...quart, ...rest].map(tile));
 }
@@ -574,9 +713,9 @@ export function renderReport(report, opts = {}) {
       h("div", { class: "meta" }, meta), opts.extra || null),
     glanceTiles(report.glance),
     report.timings && Object.keys(report.timings).length > 0 && h("p", { class: "timings" },
-      "Time taken: " + Object.entries(report.timings).map(([k, v]) => `${{ scopus: "Scopus", crest: "CREST", sanlic: "SANLiC", kanalregister: "Kanalregister", journal_site: "journal site", apc: "APC", guidelines: "author guidelines", sjr: "SCImago", issn: "ISSN register" }[k] || k} ${v} s`).join(" · ")),
+      "Time taken: " + Object.entries(report.timings).map(([k, v]) => `${{ scopus: "Scopus", crest: "CREST", sanlic: "SANLiC", kanalregister: "Kanalregister", journal_site: "journal site", apc: "APC", guidelines: "author guidelines", sjr: "SCImago", issn: "ISSN register", discontinued: "Scopus list", hijacked: "hijacked list", retractions: "Crossref" }[k] || k} ${v} s`).join(" · ")),
     h("div", { class: "cards" },
-      sjrCard(s.sjr), s.scopus ? scopusCard(s.scopus) : s.scimago ? scimagoCard(s.scimago) : null, issnCard(s.issn), crestCard(s.crest), kanalCard(s.kanalregister), sanlicCard(s.sanlic), siteCard(s.journal_site), limitsCard(report), apcCard(report), templatesCard(report)));
+      sjrCard(s.sjr), s.scopus ? scopusCard(s.scopus) : s.scimago ? scimagoCard(s.scimago) : null, warningsCard(report), issnCard(s.issn), crestCard(s.crest), kanalCard(s.kanalregister), sanlicCard(s.sanlic), siteCard(s.journal_site), limitsCard(report), apcCard(report), templatesCard(report)));
 }
 
 export function renderCandidates(query, candidates, onPick) {
@@ -702,7 +841,7 @@ function sanlicSource(r, meta) {
     agreement_page: page ? `https://sanlic.ac.za/${page}/` : null, title_list: meta && meta.source_url } };
 }
 
-export function quickReport(query, { scopus, scopusNote, scopusError, crest, sanlic, lists, issns, title, apc, sjr, issn, homepage }) {
+export function quickReport(query, { scopus, scopusNote, scopusError, crest, sanlic, lists, issns, title, apc, sjr, issn, homepage, warnings }) {
   const meta = Object.fromEntries((lists || []).map((l) => [l.key, l]));
   const sj = scopusSource(scopus, scopusNote, scopusError);
   const kanalTerm = (issns || [])[0] || title || query;
@@ -750,6 +889,11 @@ export function quickReport(query, { scopus, scopusNote, scopusError, crest, san
     : { label: "SANLiC APC agreement", value: "Not covered", tone: "warn", source: "sanlic" });
   const t = apcTile({ sources });
   if (t) glance.push(t);
+  Object.assign(sources, warnings || {});
+  const extra = integrityTiles({ sources });
+  const alerts = extra.filter((x) => x.tone === "bad" || x.tone === "warn");
+  glance.splice(glance.filter((x) => x.source === "sjr" || /^CiteScore/.test(x.label)).length, 0, ...alerts);
+  glance.push(...extra.filter((x) => !alerts.includes(x)));
   if (indexed) glance.push(indexed);
   return {
     query, quick: true, candidates: [], glance, sources,

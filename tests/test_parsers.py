@@ -255,3 +255,59 @@ def test_issn_portal_record():
     assert issn_portal.check_digit_ok("1532-0464") and issn_portal.check_digit_ok("0258-5200")
     assert issn_portal.check_digit_ok("2049-3630") and issn_portal.check_digit_ok("0000-0019")
     assert not issn_portal.check_digit_ok("1532-0465")
+
+
+def test_hijacked_list():
+    from app.sources import watchlists as w
+    rows = w.parse_hijacked(read("hijacked_journals.csv"))
+    assert len(rows) == 4 and rows[0]["host"] == "ajnmu-20971338.com"
+    assert rows[1]["original_issns"] == ["0102-700X", "2237-8723"] and rows[1]["original_url"].startswith("https://revistaacervo")
+    # the journal has fake copies, but the address used is the real one
+    r = w.hijacked_result(rows, ["1350-1917"], ["https://onlinelibrary.wiley.com/journal/13652575"])
+    assert r["status"] == "found" and r["data"]["fake_site_used"] is False and len(r["data"]["fake_urls"]) == 2
+    assert r["data"]["original_url"] == "https://onlinelibrary.wiley.com/journal/13652575"
+    # the address the report used is one of the fakes
+    r = w.hijacked_result(rows, [], ["http://www.isj-journal.org/about"])
+    assert r["data"]["fake_site_used"] is True
+    assert w.hijacked_result(rows, ["1532-0464"], ["https://www.sciencedirect.com/journal/x"])["status"] == "not_found"
+    with pytest.raises(ValueError):
+        w.parse_hijacked("<html><body>Sign in</body></html>")
+
+
+def test_scopus_discontinued(tmp_path):
+    from app.sources import watchlists as w
+    from tests.reflist_samples import scopus_policy_page, scopus_workbook
+    assert w.scopus_list_url(scopus_policy_page()).endswith("ext_list_Oct_2026.xlsx")
+    sheet, rows = w.parse_discontinued(scopus_workbook(tmp_path / "s.xlsx"))
+    assert sheet == "Discontinued titles Oct. 2026" and len(rows) == 2
+    assert rows[0]["issns"] == ["0000-0019"] and rows[0]["reason"] == "Publication Concerns" and rows[0]["when"] == "2023"
+    assert rows[0]["extra"]["Sourcerecord ID"] == "99001"
+    r = w.discontinued_result(rows, ["0000-0019"], None, sheet)
+    assert r["status"] == "found" and r["data"]["reason"] == "Publication Concerns"
+    assert w.discontinued_result(rows, ["1532-0464"], "Journal of Biomedical Informatics")["status"] == "not_found"
+
+
+def test_retractions_and_growth():
+    import json
+    from datetime import date
+    from app.sources import output, retractions
+    d = retractions.summarise(json.loads(read("crossref_retractions.json"))["message"], today=date(2026, 11, 29))
+    assert d["retracted"] == 2 and d["recent"] == 1 and d["concerns"] == 1 and d["by_year"] == {2016: 1, 2024: 1}
+    assert retractions.query_url("1532-0464").count("update-type") == 2
+    g = output.growth([{"year": 2026, "works_count": 900}, {"year": 2025, "works_count": 1200},
+                       {"year": 2024, "works_count": 700}, {"year": 2023, "works_count": 300}], today=date(2026, 11, 29))
+    assert g["last_year"] == 2025 and g["ratio"] == 4.0 and g["flag"] == "surge" and g["recent_total"] == 2200
+    steady = output.growth([{"year": y, "works_count": 400} for y in range(2019, 2027)], today=date(2026, 11, 29))
+    assert steady["flag"] is None and len(steady["years"]) == 6
+    small = output.growth([{"year": 2025, "works_count": 60}, {"year": 2023, "works_count": 10}], today=date(2026, 11, 29))
+    assert small["ratio"] == 6.0 and small["flag"] is None          # too few papers to mean much
+
+
+def test_peer_review_type():
+    from app.sources import guidelines
+    html = ("<h3>Peer review</h3><p>This journal operates a double anonymized review process. All contributions are "
+            "initially assessed by the editor.</p><p>Reviewers may choose to sign their reports.</p>")
+    r = guidelines.extract_review(html, "u")
+    assert r["types"] == ["Double-anonymised (double-blind)"] and "double anonymized review" in r["text"]
+    assert guidelines.extract_review("<p>We use single-blind peer review.</p>", "u")["types"] == ["Single-anonymised (single-blind)"]
+    assert guidelines.extract_review("<p>Manuscripts must not exceed 8000 words.</p>", "u") is None

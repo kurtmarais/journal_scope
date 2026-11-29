@@ -7,6 +7,9 @@ Checks a journal's validity and credibility for publication by pulling, in one r
 | [SCImago](https://www.scimagojr.com/journalrank.php) (yearly ranking download) | SJR and the **SJR quartile** (Q1–Q4) in each subject category, best quartile, H-index. This is the quartile SCImago, ExCITATION and most rankings use |
 | [Scopus](https://www.scopus.com/sources) (Elsevier API) | Existence and coverage in Scopus, CiteScore with its rank, percentile and CiteScore quartile in each subject (Q1 = 75th percentile and above; can differ from the SJR quartile), homepage link |
 | [ISSN Portal](https://portal.issn.org/) (ISSN register) | Whether the ISSN exists (and a check-digit test for typos), the title it is registered to, the journal's other ISSN (print or online), country and web address. Used to match the journal in the other sources under both of its ISSNs |
+| [Scopus source list](https://www.elsevier.com/products/scopus/content/content-policy-and-selection) (discontinued titles) | Whether Scopus has dropped the journal, when and why (e.g. "Publication Concerns") |
+| [Retraction Watch Hijacked Journal Checker](https://retractionwatch.com/the-retraction-watch-hijacked-journal-checker/) | Whether fake copies of the journal exist, and whether the web address the report found is one of them |
+| [Crossref](https://www.crossref.org/) (incl. the Retraction Watch database) | Retracted articles in the journal, in total and in the last five years, and expressions of concern |
 | [CREST ZA Publications Monitor](https://db.crest.sun.ac.za/zapublications/) | DHET subsidy status (eligible / discontinued / delisted / ...) and the stated reason |
 | [Kanalregister](https://kanalregister.hkdir.no/en) | Norwegian Register level (2, 1, 0, X), level history, ceased flag, DOAJ indexing |
 | Journal website | Days to first decision / decision after review / acceptance / publication, acceptance rate, APC, impact factor as reported by the journal |
@@ -14,6 +17,8 @@ Checks a journal's validity and credibility for publication by pulling, in one r
 | [SANLiC](https://sanlic.ac.za/read-and-publish-agreements/) | Whether a SANLiC read-and-publish agreement covers the journal, OA model, explanation, agreement period |
 
 **Saved journals:** the ☆ on a report stars the journal. **★ Saved journals** (above History) opens a table of them: CiteScore and quartile, DHET, SANLiC, Norwegian level, APC, first-decision time and acceptance rate. Click one for its full report, with **Check again** to refresh it. Saved journals are kept apart from history (clearing history doesn't remove them), keep their newest full report automatically, and sync with the phone.
+
+**Warning signs:** indexing is a minimum, not a guarantee: journals can stay indexed for years while publishing poor work, and fake sites copy real journals. The *Warning signs* card collects what catches that: Scopus discontinuation (with reason), known hijacked copies, retracted articles, and papers per year from OpenAlex (a jump to two or three times the output within two years is flagged; such surges usually come before an index re-evaluates a journal). The author guidelines are also read for the kind of peer review (double-anonymised, single-anonymised, open).
 
 **Searching by ISSN:** the ISSN is first looked up in the ISSN register, which gives the journal's title and its other ISSN. Many lists (CREST, SANLiC, SCImago) and Scopus hold only one of a journal's two ISSNs, so every source is searched with both, and CREST (which searches by title) no longer waits for Kanalregister. A mistyped ISSN is flagged straight away.
 

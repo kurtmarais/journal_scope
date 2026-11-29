@@ -29,7 +29,7 @@ def test_crest_link():
 def test_due():
     assert reflists.due({}) is True
     now = time.time()
-    ok = {"crest": "ok, 10 journals", "sanlic": "ok, 5 journals", "sjr": "ok, 30000 journals"}
+    ok = {"crest": "ok, 10 journals", "sanlic": "ok, 5 journals", "sjr": "ok, 30000 journals", "flags": "ok, 2 lists"}
     assert reflists.due({"ref_refreshed_at": now - 3600, "ref_results": ok}) is False
     assert reflists.due({"ref_refreshed_at": now - 8 * 86400, "ref_tried_at": now - 3600}) is False
     # a list added since the last weekly refresh (SCImago) loads the next day, not a week later
@@ -102,3 +102,17 @@ def test_scimago_failing_keeps_the_other_lists(tmp_path):
     lists = eng.cycle()["lists"]
     assert lists["sjr"].startswith("failed: scimagojr.com asked") and lists["crest"].startswith("ok")
     assert fake.tables["ref_crest"] and not fake.tables["ref_sjr"]
+
+
+
+def test_warning_lists_are_loaded_for_the_phone(tmp_path):
+    from tests.reflist_samples import flag_rows
+    fake = FakeSupabase()
+    eng = SyncEngine(Database(tmp_path / "d.db"), {}, lambda s: None, lambda *a: {}, opener=fake.opener,
+                     get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", flag_rows=flag_rows)
+    eng.sign_in("https://x.supabase.co", "k", EMAIL, PASSWORD)
+    assert eng.cycle()["lists"]["flags"].startswith("ok")
+    kinds = sorted(r["kind"] for r in fake.tables["ref_flags"].values())
+    assert kinds == ["discontinued"] * 2 + ["hijacked"] * 4
+    d = next(r for r in fake.tables["ref_flags"].values() if r["kind"] == "discontinued" and r["issns"] == ["0000-0019"])
+    assert d["data"]["reason"] == "Publication Concerns"

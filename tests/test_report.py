@@ -51,6 +51,25 @@ class FakeFetcher:
         if "doaj.org" in url:
             r.status_code, r.text = 200, '{"results": []}'
             return r
+        if "api.crossref.org" in url:
+            r.status_code = 200
+            r.text = (FIX / "crossref_retractions.json").read_text() if "1532-0464" in url or "1532-0480" in url \
+                else '{"message": {"items": [], "total-results": 0}}'
+            return r
+        if "docs.google.com/spreadsheets" in url:
+            r.status_code, r.text = 200, (FIX / "hijacked_journals.csv").read_text()
+            r.content = r.text.encode()
+            return r
+        if "elsevier.com/products/scopus/content" in url:
+            from tests.reflist_samples import scopus_policy_page
+            r.status_code, r.text = 200, scopus_policy_page()
+            r.content = r.text.encode()
+            return r
+        if url.endswith("ext_list_Oct_2026.xlsx"):
+            from tests.reflist_samples import scopus_workbook
+            r.content = scopus_workbook(self.xlsx.parent / "scopus_list.xlsx").read_bytes()
+            r.status_code, r.text = 200, ""
+            return r
         if "portal.issn.org" in url:
             page = FIX / f"issn_portal_{url.rsplit('/', 1)[-1]}.html"
             r.status_code, r.text = (200, page.read_text()) if page.exists() else (404, "Not found")
@@ -94,10 +113,13 @@ def make_xlsx(path: Path) -> Path:
 def test_full_report(tmp_path):
     from app.sources.sjr import SjrList
     fetcher = FakeFetcher(make_xlsx(tmp_path / "l.xlsx"))
-    r = asyncio.run(build_report(fetcher, "1532-0464", scopus_key="test-key", sjr_list=SjrList(fetcher, tmp_path)))
+    from app.sources.watchlists import WatchLists
+    r = asyncio.run(build_report(fetcher, "1532-0464", scopus_key="test-key", sjr_list=SjrList(fetcher, tmp_path),
+                                 watch=WatchLists(fetcher, tmp_path)))
     s = r["sources"]
     assert {k: v["status"] for k, v in s.items()} == {
         "scopus": "found", "crest": "found", "kanalregister": "found", "sanlic": "found", "journal_site": "found", "apc": "found", "guidelines": "found", "sjr": "found", "issn": "found",
+        "discontinued": "not_found", "hijacked": "not_found", "retractions": "found",
     }
     assert s["apc"]["data"]["openalex"]["apc_usd"] == 3550
     tile = next(g for g in r["glance"] if g["label"] == "APC")
@@ -171,7 +193,8 @@ def test_hanging_source_times_out_without_blocking_the_report(tmp_path, monkeypa
     k = r["sources"]["kanalregister"]
     assert k["status"] == "error" and "No answer within 0.3 seconds" in k["error"]
     assert r["sources"]["crest"]["status"] == "found" and r["sources"]["journal_site"]["status"] == "found"
-    assert set(r["timings"]) == {"scopus", "crest", "sanlic", "kanalregister", "journal_site", "apc", "guidelines", "sjr", "issn"}
+    assert set(r["timings"]) == {"scopus", "crest", "sanlic", "kanalregister", "journal_site", "apc", "guidelines", "sjr", "issn",
+                                 "retractions"}
     assert seen["kanalregister"] == "error" and seen["scopus"] == "found"
 
 
@@ -247,3 +270,27 @@ def test_mistyped_issn_is_flagged(tmp_path):
     r = asyncio.run(build_report(fetcher, "1532-0465"))
     assert r["glance"][0] == {"label": "ISSN", "value": "Not a valid ISSN (typo?)", "tone": "bad", "source": "issn"}
     assert "check digit" in r["sources"]["issn"]["note"]
+
+
+
+def test_warning_signs(tmp_path):
+    """Retractions, output growth and the two warning lists in a full report."""
+    from app.sources.watchlists import WatchLists
+    fetcher = FakeFetcher(make_xlsx(tmp_path / "l.xlsx"))
+    watch = WatchLists(fetcher, tmp_path)
+    r = asyncio.run(build_report(fetcher, "1532-0464", scopus_key="test-key", watch=watch))
+    s = r["sources"]
+    assert s["retractions"]["data"]["retracted"] == 2 and s["discontinued"]["status"] == "not_found"
+    assert s["hijacked"]["status"] == "not_found" and "sciencedirect.com" in s["hijacked"]["data"]["checked_urls"]
+    tiles = {g["label"]: g for g in r["glance"]}
+    assert tiles["Retracted articles"]["value"] == "2 (1 in the last 5 years)" and tiles["Retracted articles"]["tone"] == "warn"
+    assert "Papers per year" not in tiles                                  # steady output: no tile
+    assert s["apc"]["data"]["openalex"]["counts_by_year"][0] == {"year": 2026, "works_count": 300}
+    # a journal Scopus dropped, with fake copies of it around
+    import app.report as rep
+    disc = asyncio.run(watch.discontinued_check(["0000-0019"], None))
+    hij = asyncio.run(watch.hijacked_check(["1350-1917"], ["https://www.isjournal-online.com/"]))
+    fake = {"query": "x", "sources": {"discontinued": disc, "hijacked": hij}}
+    t = rep.integrity_tiles(fake)
+    assert t[0] == {"label": "Scopus", "value": "Discontinued (2023): Publication Concerns", "tone": "bad", "source": "discontinued"}
+    assert t[1]["value"] == "The web address found is a fake copy" and t[1]["tone"] == "bad"

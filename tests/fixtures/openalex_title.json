@@ -20,7 +20,44 @@
    "homepage_url": "https://www.journals.elsevier.com/journal-of-biomedical-informatics",
    "country_code": "US",
    "type": "journal",
-   "relevance_score": 900.0
+   "relevance_score": 900.0,
+   "counts_by_year": [
+    {
+     "year": 2026,
+     "works_count": 300,
+     "cited_by_count": 0
+    },
+    {
+     "year": 2025,
+     "works_count": 410,
+     "cited_by_count": 0
+    },
+    {
+     "year": 2024,
+     "works_count": 380,
+     "cited_by_count": 0
+    },
+    {
+     "year": 2023,
+     "works_count": 360,
+     "cited_by_count": 0
+    },
+    {
+     "year": 2022,
+     "works_count": 350,
+     "cited_by_count": 0
+    },
+    {
+     "year": 2021,
+     "works_count": 330,
+     "cited_by_count": 0
+    },
+    {
+     "year": 2020,
+     "works_count": 320,
+     "cited_by_count": 0
+    }
+   ]
   },
   {
    "id": "https://openalex.org/S2495854775",

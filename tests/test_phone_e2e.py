@@ -123,14 +123,14 @@ def test_phone_request_report_delete(tmp_path):
 
 
 def test_phone_searches_lists_without_pc(tmp_path):
-    from tests.reflist_samples import get_bytes_for, sjr_rows
+    from tests.reflist_samples import flag_rows, get_bytes_for, sjr_rows
 
     fake = FakeSupabase()
     api, api_url = fake.serve()
     web, web_url = serve_web(api_url)
     # The PC loads the lists once (then may be switched off).
     pc = SyncEngine(Database(tmp_path / "pc.db"), {}, lambda s: None, lambda *a: {}, opener=fake.opener,
-                    get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", sjr_rows=sjr_rows)
+                    get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", sjr_rows=sjr_rows, flag_rows=flag_rows)
     pc.sign_in(api_url, "sb_publishable_test", EMAIL, PASSWORD)
     assert all(v.startswith("ok") for v in pc.cycle()["lists"].values())
 
@@ -163,6 +163,9 @@ def test_phone_searches_lists_without_pc(tmp_path):
             a, b = await q.nth(0).bounding_box(), await q.nth(1).bounding_box()
             assert abs(a["y"] - b["y"]) < 1 and b["x"] > a["x"] and "CiteScore" in await q.nth(1).inner_text()
             assert "Indexed in Scopus" in await q.last.inner_text()
+            assert "2 (1 in the last 5 years)" in await page.locator(".tile:has-text('Retracted articles')").inner_text()
+            warn = await page.locator("article:has(h3:has-text('Warning signs'))").inner_text()
+            assert "Not discontinued" in warn and "None known" in warn and "2025: 410" in warn
             reg = page.locator("article:has(h3:has-text('ISSN register'))")
             assert "1532-0464 (Print)" in await reg.inner_text() and "Confirmed record" in await reg.inner_text()
             assert await page.is_visible("article:has(h3:has-text('Kanalregister')) >> text=Not checked")
@@ -198,6 +201,7 @@ def test_phone_searches_lists_without_pc(tmp_path):
             await page.wait_for_selector("text=Not in Scopus")
             assert await page.is_visible(".tile:has-text('Not ranked by SCImago')")
             assert await page.is_visible(".tile:has-text('No record in the ISSN register')")
+            assert await page.is_visible(".tile.bad:has-text('Discontinued (2023): Publication Concerns')")
 
             # An ISSN Scopus doesn't answer for, whose journal the lists know by its other ISSN
             await page.click("text=‹ Back")
@@ -206,6 +210,8 @@ def test_phone_searches_lists_without_pc(tmp_path):
             await page.wait_for_selector("h2:has-text('Information Systems Journal')")
             assert "Q1 (SJR 2.103)" in await page.locator(".tile").first.inner_text()
             assert "1350-1917 (Print)" in await page.locator("article:has(h3:has-text('ISSN register'))").inner_text()
+            assert await page.is_visible(".tile.warn:has-text('Fake copies exist (2); use the original site')")
+            assert "onlinelibrary.wiley.com/journal/13652575" in await page.locator("article:has(h3:has-text('Warning signs'))").inner_text()
 
             # A mistyped ISSN is flagged
             await page.click("text=‹ Back")
@@ -224,13 +230,13 @@ def test_phone_searches_lists_without_pc(tmp_path):
 
 
 def test_phone_find_journals(tmp_path):
-    from tests.reflist_samples import get_bytes_for, sjr_rows
+    from tests.reflist_samples import flag_rows, get_bytes_for, sjr_rows
 
     fake = FakeSupabase()
     api, api_url = fake.serve()
     web, web_url = serve_web(api_url)
     pc = SyncEngine(Database(tmp_path / "pc.db"), {}, lambda s: None, lambda *a: {}, opener=fake.opener,
-                    get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", sjr_rows=sjr_rows)
+                    get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", sjr_rows=sjr_rows, flag_rows=flag_rows)
     pc.sign_in(api_url, "sb_publishable_test", EMAIL, PASSWORD)
     pc.cycle()   # loads the CREST and SANLiC lists
 
@@ -305,13 +311,13 @@ def test_phone_find_journals(tmp_path):
 
 
 def test_phone_saved_journals(tmp_path):
-    from tests.reflist_samples import get_bytes_for, sjr_rows
+    from tests.reflist_samples import flag_rows, get_bytes_for, sjr_rows
 
     fake = FakeSupabase()
     api, api_url = fake.serve()
     web, web_url = serve_web(api_url)
     pc = SyncEngine(Database(tmp_path / "pc.db"), {}, lambda s: None, lambda *a: {}, opener=fake.opener,
-                    get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", sjr_rows=sjr_rows)
+                    get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", sjr_rows=sjr_rows, flag_rows=flag_rows)
     pc.sign_in(api_url, "sb_publishable_test", EMAIL, PASSWORD)
     pc.cycle()
 
@@ -388,13 +394,13 @@ def test_phone_saved_journals(tmp_path):
 
 
 def test_phone_find_star_and_filters(tmp_path):
-    from tests.reflist_samples import get_bytes_for, sjr_rows
+    from tests.reflist_samples import flag_rows, get_bytes_for, sjr_rows
 
     fake = FakeSupabase()
     api, api_url = fake.serve()
     web, web_url = serve_web(api_url)
     pc = SyncEngine(Database(tmp_path / "pc.db"), {}, lambda s: None, lambda *a: {}, opener=fake.opener,
-                    get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", sjr_rows=sjr_rows)
+                    get_bytes=get_bytes_for(tmp_path), tmp_dir=tmp_path / "lists", sjr_rows=sjr_rows, flag_rows=flag_rows)
     pc.sign_in(api_url, "sb_publishable_test", EMAIL, PASSWORD)
     pc.cycle()
 
@@ -494,7 +500,7 @@ def test_phone_updates_older_reports_through_the_pc(tmp_path):
             await page.click("button:has-text('Sign in')")
             await page.wait_for_selector("button:has-text('Update 1 older report on my PC')")
             await page.click(".reports button")
-            await page.wait_for_selector("text=Made before word and page limits, SJR quartile, ISSN register were added.")
+            await page.wait_for_selector("text=Made before word and page limits, SJR quartile, ISSN register, Scopus discontinued check, hijacked-journal check, retractions were added.")
             await page.click("button:has-text('Back')")
             await page.click("button:has-text('Update 1 older report on my PC')")
             await page.wait_for_selector("text=Waiting for your PC")
@@ -505,7 +511,7 @@ def test_phone_updates_older_reports_through_the_pc(tmp_path):
             await asyncio.to_thread(engine.cycle)          # the PC runs it and replaces the report
             await page.reload()
             await page.click(".reports button")
-            await page.wait_for_selector("h3:has-text('Word and page limits')")
+            await page.wait_for_selector("h3:has-text('Word limits and peer review')")
             assert not await page.is_visible("text=Made before")
             assert len(db.list_reports()) == 1
             assert not errors, errors

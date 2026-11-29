@@ -2,11 +2,11 @@
 // Reads reports your PC has produced (synced through your Supabase project) and
 // queues new lookups, which the PC runs the next time it syncs.
 import { SUPABASE_KEY, SUPABASE_URL } from "./config.js";
-import { apcFromSources, findSaved, h, issnRecordIssns, reportTitle, issnSource, journalKey, missingSections, parseIssnRecord, normaliseIssn, normaliseTitle, parseScopusEntry, renderSaved, quickReport, renderCandidates, renderReport, scopusCandidates, scopusEntries } from "./report-view.js";
+import { apcFromSources, findSaved, flagSources, h, issnRecordIssns, reportTitle, retractionsSource, issnSource, journalKey, missingSections, parseIssnRecord, normaliseIssn, normaliseTitle, parseScopusEntry, renderSaved, quickReport, renderCandidates, renderReport, scopusCandidates, scopusEntries } from "./report-view.js";
 import { AuthError, Supabase, SyncError } from "./supabase.js";
 import { discover, recordToReport, renderDiscover } from "./discover.js";
 
-const APP_VERSION = "2026.11.15";   // shown at the bottom of the home screen; bump with each phone change
+const APP_VERSION = "2026.11.16";   // shown at the bottom of the home screen; bump with each phone change
 const root = document.getElementById("root");
 const LS = {
   get: (k, d = null) => { try { const v = localStorage.getItem("js." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -212,6 +212,16 @@ async function quickSearch(query, site, sourceId = null) {
     const issns = [...new Set([...(scopus ? scopus.issns : issn ? [issn] : []), ...(record ? issnRecordIssns(record) : [])])];
     const title = scopus ? scopus.title : issn ? (record && record.title) || null : query;
     const inList = `(${issns.join(",")})`;
+    const flagsPromise = (async () => {   // Scopus discontinued titles and hijacked journals (loaded by the PC)
+      if (!lists.some((l) => l.key === "flags")) return { meta: null, rows: [] };
+      const byIssn = issns.length ? await api.select("ref_flags", { issns: `ov.{${issns.join(",")}}` }, t).catch(() => []) : [];
+      return { meta: lists.find((l) => l.key === "flags"), rows: byIssn };
+    })();
+    const retrPromise = issns.length
+      ? api.request("GET", "/functions/v1/discover", { token: t, params: { source: "crossref", mode: "issn", q: issns[0] } })
+        .then((m) => retractionsSource(issns[0], m)).catch((e) => retractionsSource(issns[0], null,
+          /unknown source|404/i.test(e.message) ? "Redeploy the 'discover' Edge Function to count retractions." : e.message))
+      : Promise.resolve(null);
     const apcPromise = (async () => {
       if (!issns.length) return null;
       const fn = (source) => api.request("GET", "/functions/v1/discover", { token: t, params: { source, mode: "issn", q: issns[0] } })
@@ -232,8 +242,13 @@ async function quickSearch(query, site, sourceId = null) {
     const sjr = sjrRows[0] || (norm && sjrList ? (await api.select("ref_sjr", { title_norm: `eq.${norm}`, limit: "2" }, t).catch(() => [])).filter((_, i, a) => a.length === 1)[0] : null) || null;
     const apc = await apcPromise;
     const issnSrc = typedIssn ? issnSource(typedIssn, record || null, portal && portal.error) : null;
+    const flags = await flagsPromise;
+    const home = (scopus && scopus.homepage) || (record && record.homepage);
+    const warnings = { ...flagSources(flags.rows, flags.meta, issns, home ? [home] : []) };
+    const retr = await retrPromise;
+    if (retr) warnings.retractions = retr;
     const report = quickReport(query, { scopus, scopusNote, scopusError, crest, sanlic, sjr, lists, issns,
-      title: (scopus && scopus.title) || (crest && crest.title) || (sjr && sjr.title) || title, apc, issn: issnSrc, homepage: record && record.homepage });
+      title: (scopus && scopus.title) || (crest && crest.title) || (sjr && sjr.title) || title, apc, issn: issnSrc, homepage: record && record.homepage, warnings });
     state.view = { name: "quick", query, site, report, sid: issns[0] || null, listsLoaded: lists.length > 0 };
   } catch (e) {
     state.view = { name: "quick", query, site, error: e.message };

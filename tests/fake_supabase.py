@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 EMAIL, PASSWORD = "me@example.org", "correct horse"
-TABLES = ("journal_reports", "journal_requests", "journal_saved", "ref_crest", "ref_sanlic", "ref_lists", "ref_sjr")
+TABLES = ("journal_reports", "journal_requests", "journal_saved", "ref_crest", "ref_sanlic", "ref_lists", "ref_sjr", "ref_flags")
 DEFAULTS = {
     "journal_reports": {"query": "", "title": "", "issns": [], "report": {}, "deleted": False},
     "journal_requests": {"query": "", "sid": None, "site": None, "status": "pending", "report_uid": None,
@@ -143,6 +143,9 @@ class FakeSupabase:
         fix = Path(__file__).parent / "fixtures"
         self.discover_calls = getattr(self, "discover_calls", []) + [dict(q)]
         if q.get("mode") == "issn":
+            if q.get("source") == "crossref":
+                page = fix / "crossref_retractions.json"
+                return 200, json.loads(page.read_text())["message"] if q.get("q") in ("1532-0464", "1532-0480") else {"items": [], "total-results": 0}
             if q.get("source") == "issnportal":
                 page = fix / f"issn_portal_{q.get('q')}.html"
                 return 200, {"status": 200 if page.exists() else 404, "html": page.read_text() if page.exists() else ""}

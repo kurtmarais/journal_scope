@@ -1,0 +1,131 @@
+{
+ "status": "ok",
+ "message": {
+  "total-results": 4,
+  "items": [
+   {
+    "DOI": "10.1016/j.jbi.2016.03.005",
+    "update-to": [
+     {
+      "DOI": "10.1016/j.jbi.2016.03.005",
+      "type": "retraction",
+      "source": "publisher",
+      "updated": {
+       "date-parts": [
+        [
+         2016,
+         4,
+         1
+        ]
+       ]
+      }
+     }
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2016,
+       4
+      ]
+     ]
+    }
+   },
+   {
+    "DOI": "10.1016/j.jbi.2016.08.013",
+    "update-to": [
+     {
+      "DOI": "10.1016/j.jbi.2016.03.005",
+      "type": "retraction",
+      "source": "retraction-watch",
+      "updated": {
+       "date-parts": [
+        [
+         2016,
+         8,
+         11
+        ]
+       ]
+      },
+      "record-id": "4650"
+     },
+     {
+      "DOI": "10.1016/j.jbi.2016.03.005",
+      "type": "erratum",
+      "source": "publisher",
+      "updated": {
+       "date-parts": [
+        [
+         2016,
+         8,
+         1
+        ]
+       ]
+      }
+     }
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2016,
+       8
+      ]
+     ]
+    }
+   },
+   {
+    "DOI": "10.1016/j.jbi.2024.104555",
+    "update-to": [
+     {
+      "DOI": "10.1016/j.jbi.2023.104400",
+      "type": "retraction",
+      "source": "retraction-watch",
+      "updated": {
+       "date-parts": [
+        [
+         2024,
+         3,
+         2
+        ]
+       ]
+      }
+     }
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2024,
+       3
+      ]
+     ]
+    }
+   },
+   {
+    "DOI": "10.1016/j.jbi.2025.104700",
+    "update-to": [
+     {
+      "DOI": "10.1016/j.jbi.2025.104600",
+      "type": "expression_of_concern",
+      "source": "publisher",
+      "updated": {
+       "date-parts": [
+        [
+         2025,
+         5,
+         1
+        ]
+       ]
+      }
+     }
+    ],
+    "issued": {
+     "date-parts": [
+      [
+       2025,
+       5
+      ]
+     ]
+    }
+   }
+  ]
+ }
+}

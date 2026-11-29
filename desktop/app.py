@@ -133,7 +133,8 @@ class Desktop:
                              lists_dir=data_dir / "lists")
         self.server.start()                     # loads in the background
         self.engine = SyncEngine(self.db, self.settings, self._save_settings, self.server.lookup,
-                                 get_bytes=_http_bytes, tmp_dir=data_dir / "lists", sjr_rows=self.server.sjr_rows)
+                                 get_bytes=_http_bytes, tmp_dir=data_dir / "lists", sjr_rows=self.server.sjr_rows,
+                                 flag_rows=self.server.flag_rows)
         self.sync = SyncController(self.engine)
 
         self.win = MainWindow(self.server.url, self.icon)
@@ -193,7 +194,7 @@ class Desktop:
         self.engine.force_lists = True
         self.sync.kick()
         QMessageBox.information(self.win, "Journal Scope",
-                                "Reloading the CREST, SANLiC and SCImago (SJR) lists for the phone. This takes a minute or two; "
+                                "Reloading the CREST, SANLiC, SCImago (SJR) and warning lists for the phone. This takes a minute or two; "
                                 "the status at the bottom left shows when it is done.")
 
     # ------------------------------------------------------- menu and tray

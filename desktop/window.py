@@ -89,6 +89,13 @@ class Server:
         fut = asyncio.run_coroutine_threadsafe(web.sjr_rows(), web.app.state.loop)
         return fut.result(timeout=600)
 
+    def flag_rows(self) -> tuple[str, str, list[dict]]:
+        """The warning lists for the phone (called from the sync thread)."""
+        self.ready.wait(60)
+        web = self._web
+        fut = asyncio.run_coroutine_threadsafe(web.flag_rows(), web.app.state.loop)
+        return fut.result(timeout=900)
+
     def stop(self) -> None:
         if self._server is not None:
             self._server.should_exit = True

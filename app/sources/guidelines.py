@@ -145,6 +145,31 @@ def extract_limits(html: str, url: str) -> list[dict]:
     return found
 
 
+REVIEW_TYPES = [   # most specific first
+    ("Triple-anonymised", re.compile(r"\btriple[- ](?:blind|anonymi[sz]ed|anonymous)", re.I)),
+    ("Double-anonymised (double-blind)", re.compile(r"\bdouble[- ](?:blind|anonymi[sz]ed|anonymous)", re.I)),
+    ("Single-anonymised (single-blind)", re.compile(r"\bsingle[- ](?:blind|anonymi[sz]ed|anonymous)", re.I)),
+    ("Open / transparent", re.compile(r"\b(?:open|transparent) (?:peer[- ])?review|\bsigned (?:peer )?reviews?\b", re.I)),
+]
+
+
+def extract_review(html: str, url: str) -> dict | None:
+    """The kind of peer review the guidelines state, with the sentence it was read from."""
+    types, quote = [], None
+    for sentence, heading in _sentences(html):
+        if not re.search(r"review|referee", sentence, re.I):
+            continue
+        for label, pat in REVIEW_TYPES:
+            m = pat.search(sentence)
+            if m and label not in types:
+                types.append(label)
+                if quote is None:
+                    quote = sentence if len(sentence) <= 280 else _around(sentence, m.start(), m.end())
+    if not types:
+        return None
+    return {"types": types, "text": quote, "url": url}
+
+
 def _around(sentence: str, start: int, end: int) -> str:
     a, b = max(0, start - 140), min(len(sentence), end + 120)
     return ("…" if a else "") + sentence[a:b].strip() + ("…" if b < len(sentence) else "")
@@ -156,7 +181,7 @@ async def lookup(fetcher: Fetcher, homepage: str | None) -> dict:
     resolve = getattr(fetcher, "resolve", None)
     landed = await resolve(homepage) if resolve else homepage
     pages = [u for u in [guidelines_url(landed)] if u]
-    errors, checked, limits = [], [], []
+    errors, checked, limits, review = [], [], [], None
     if not pages:   # unknown publisher: follow the homepage's "Guide for authors" link
         try:
             html, _ = await fetcher.page_html(landed)
@@ -172,11 +197,12 @@ async def lookup(fetcher: Fetcher, homepage: str | None) -> dict:
                 got = extract_limits(html, url)
             checked.append(url)
             limits.extend(got)
+            review = review or extract_review(html, url)
         except FetchError as exc:
             errors.append(f"{url}: {exc}")
         if limits:
             break
-    data = {"homepage": homepage, "pages_checked": checked, "limits": limits[:MAX_LIMITS],
+    data = {"homepage": homepage, "pages_checked": checked, "limits": limits[:MAX_LIMITS], "review": review,
             "guidelines_url": checked[0] if checked else (pages[0] if pages else None)}
     if not checked:
         if not pages and not errors:
@@ -184,6 +210,6 @@ async def lookup(fetcher: Fetcher, homepage: str | None) -> dict:
                                  note="No author-guidelines page was found from the journal's homepage. Check its 'Guide for authors'.")
         return source_result(NAME, ERROR, homepage, data, error="; ".join(errors) or "The guidelines page could not be read.")
     if not limits:
-        return source_result(NAME, NOT_FOUND, checked[0], data,
+        return source_result(NAME, FOUND if review else NOT_FOUND, checked[0], data,
                              note="The author guidelines were read but state no word, page or figure limits.")
     return source_result(NAME, FOUND, checked[0], data, note="; ".join(errors) if errors else None)

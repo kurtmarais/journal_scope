@@ -46,3 +46,36 @@ def sjr_rows():
     from app.sources import sjr
     year, rows = sjr.parse_csv((Path(__file__).parent / "fixtures" / "scimagojr_sample.csv").read_bytes())
     return f"SJR {year}", sjr.DOWNLOAD, rows
+
+
+def scopus_workbook(path: Path) -> Path:
+    """A Scopus source-list workbook with a discontinued-titles sheet (layout as Elsevier's)."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Scopus Sources Oct. 2026"
+    ws.append(["Sourcerecord ID", "Source Title", "Print-ISSN", "E-ISSN", "Active or Inactive"])
+    ws.append([23571, "Journal of Biomedical Informatics", "15320464", "15320480", "Active"])
+    d = wb.create_sheet("Discontinued titles Oct. 2026")
+    d.append(["Discontinued titles from Scopus"])
+    d.append([])
+    d.append(["Sourcerecord ID", "Source Title", "Print-ISSN", "E-ISSN", "Publisher", "Discontinued in Scopus", "Reason for discontinuation"])
+    d.append([99001, "South African Journal of Things", "00000019", None, "Things Press", "2023", "Publication Concerns"])
+    d.append([99002, "Journal of Outlier Performance", "00000035", None, "Fast Press", "2024-06", "Outlier performance"])
+    wb.save(path)
+    return path
+
+
+def scopus_policy_page() -> str:
+    return ('<html><body><a href="https://downloads.ctfassets.net/x/y/z/ext_list_Oct_2026.xlsx">Download the Scopus source list</a>'
+            '<a href="/other.pdf">x</a></body></html>')
+
+
+def flag_rows():
+    """What the desktop server hands the phone-list upload: the two warning lists (here, the samples)."""
+    import tempfile
+    from app.sources import watchlists
+    tmp = Path(tempfile.mkdtemp())
+    sheet, disc = watchlists.parse_discontinued(scopus_workbook(tmp / "s.xlsx"))
+    hij = watchlists.parse_hijacked((Path(__file__).parent / "fixtures" / "hijacked_journals.csv").read_text())
+    return "2 discontinued, 4 hijacked", "test", watchlists.phone_rows(disc, hij, sheet)

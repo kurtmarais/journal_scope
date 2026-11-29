@@ -22,7 +22,10 @@ def parse(openalex_source: dict | None, doaj_result: dict | None) -> dict:
         prices = [{"price": p.get("price"), "currency": p.get("currency")}
                   for p in (openalex_source.get("apc_prices") or []) if p.get("price") is not None]
         data["openalex"] = {"apc_usd": openalex_source.get("apc_usd"), "prices": prices,
-                            "is_oa": bool(openalex_source.get("is_oa")), "url": openalex_source.get("id")}
+                            "is_oa": bool(openalex_source.get("is_oa")), "url": openalex_source.get("id"),
+                            # papers per year, for the output-growth check (app/sources/output.py)
+                            "counts_by_year": [{"year": c.get("year"), "works_count": c.get("works_count")}
+                                               for c in openalex_source.get("counts_by_year") or [] if c.get("year")]}
     if doaj_result:
         b = doaj_result.get("bibjson") or {}
         apc = b.get("apc") or {}

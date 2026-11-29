@@ -6,6 +6,7 @@ into the user's Supabase project:
   CREST    DHET-approved master list      -> ref_crest
   SANLiC   R&P agreement title list       -> ref_sanlic
   SCImago  SJR ranking (quartiles)        -> ref_sjr   (the copy the desktop app keeps for its own reports)
+  Scopus discontinued titles + Retraction Watch hijacked journals -> ref_flags
 
 (Scopus/CiteScore comes from Elsevier's API through a Supabase Edge Function.)
 
@@ -23,7 +24,7 @@ from typing import Callable
 from app.lists import CREST_HOME, crest_file_url, parse_crest_xlsx, sanlic_rows  # noqa: F401 (re-exported)
 from app.sources import sanlic
 
-LISTS = ("sanlic", "crest", "sjr")
+LISTS = ("sanlic", "crest", "sjr", "flags")
 REFRESH_EVERY = 7 * 86400
 RETRY_AFTER = 86400
 
@@ -48,7 +49,8 @@ def sjr_upload_rows(rows: list[dict]) -> list[dict]:
 
 
 def refresh(client, token: Callable[[], str], get_bytes: Callable[[str], bytes],
-            tmp_dir: Path, sjr_rows: Callable[[], tuple] | None = None) -> dict[str, str]:
+            tmp_dir: Path, sjr_rows: Callable[[], tuple] | None = None,
+            flag_rows: Callable[[], tuple] | None = None) -> dict[str, str]:
     """Download and upload the lists. Returns {list: 'ok N rows' | 'failed: why'}."""
     batch = hashlib.sha1(str(time.time()).encode()).hexdigest()[:10]
     results: dict[str, str] = {}
@@ -83,7 +85,13 @@ def refresh(client, token: Callable[[], str], get_bytes: Callable[[str], bytes],
         version, url, rows = sjr_rows()
         load("sjr", "ref_sjr", sjr_upload_rows(rows), version, url)
 
-    steps = [("sanlic", do_sanlic), ("crest", do_crest)] + ([("sjr", do_sjr)] if sjr_rows else [])
+    def do_flags():
+        version, url, rows = flag_rows()
+        load("flags", "ref_flags", rows, version, url)
+        results["flags"] = f"ok, {version}"
+
+    steps = [("sanlic", do_sanlic), ("crest", do_crest)] + ([("sjr", do_sjr)] if sjr_rows else []) \
+        + ([("flags", do_flags)] if flag_rows else [])
     for name, fn in steps:
         try:
             fn()

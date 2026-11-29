@@ -31,8 +31,9 @@ Journal Scope uses its **own Supabase project** (`journal_scope`), separate from
 3. New query again: paste [`supabase/migrations/20261104090000_reference_lists.sql`](../supabase/migrations/20261104090000_reference_lists.sql) and click **Run**.
 4. New query again: paste [`supabase/migrations/20261105090000_saved_journals.sql`](../supabase/migrations/20261105090000_saved_journals.sql) and click **Run** (saved/starred journals).
 5. New query again: paste [`supabase/migrations/20261108090000_sjr_list.sql`](../supabase/migrations/20261108090000_sjr_list.sql) and click **Run** (SJR quartiles on the phone).
+6. New query again: paste [`supabase/migrations/20261129090000_warning_lists.sql`](../supabase/migrations/20261129090000_warning_lists.sql) and click **Run** (Scopus-discontinued and hijacked-journal warnings on the phone).
 
-This creates `journal_reports`, `journal_requests`, `journal_saved` and the list tables (`ref_crest`, `ref_sanlic`, `ref_sjr`, `ref_lists`) with row-level security. A signed-in account can only see or change its own rows, and signed-out requests get nothing. It is safe to run again.
+This creates `journal_reports`, `journal_requests`, `journal_saved` and the list tables (`ref_crest`, `ref_sanlic`, `ref_sjr`, `ref_flags`, `ref_lists`) with row-level security. A signed-in account can only see or change its own rows, and signed-out requests get nothing. It is safe to run again.
 
 ## 2. Create your account and lock sign-ups (one time)
 
@@ -47,7 +48,7 @@ This project has its own users, so create an account here even if you have one i
 2. In Supabase: **Edge Functions → Secrets** (or Project Settings → Edge Functions): add `ELSEVIER_API_KEY` with your key. If your library gave you an institution token, add it as `ELSEVIER_INSTTOKEN`.
 3. **Edge Functions → Deploy a new function → Via Editor**. Name it exactly `scopus`, replace the sample code with the contents of [`supabase/functions/scopus/index.ts`](../supabase/functions/scopus/index.ts), and click **Deploy**. Leave "Verify JWT" on, so only you (signed in) can use it.
 
-4. Deploy a second function the same way for **Find journals** and ISSN lookups in the ISSN register: name it exactly `discover`, with the contents of [`supabase/functions/discover/index.ts`](../supabase/functions/discover/index.ts). It uses the same `ELSEVIER_API_KEY` secret. Optionally add an `OPENALEX_API_KEY` secret (free from https://openalex.org/settings/api); without it OpenAlex still works but shares a small daily allowance with everyone else using Supabase's servers.
+4. Deploy a second function the same way for **Find journals**, ISSN lookups in the ISSN register and retraction counts: name it exactly `discover`, with the contents of [`supabase/functions/discover/index.ts`](../supabase/functions/discover/index.ts). It uses the same `ELSEVIER_API_KEY` secret. Optionally add an `OPENALEX_API_KEY` secret (free from https://openalex.org/settings/api); without it OpenAlex still works but shares a small daily allowance with everyone else using Supabase's servers.
 
 CiteScore quartiles need institutional access. Elsevier grants it to requests from your university's network, and the Edge Function runs in Supabase's cloud, so without an institution token the phone shows CiteScore but says the subject ranks weren't available. The desktop app on the university network or VPN gets them with the key alone.
 
