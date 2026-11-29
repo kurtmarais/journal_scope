@@ -311,3 +311,41 @@ def test_peer_review_type():
     assert r["types"] == ["Double-anonymised (double-blind)"] and "double anonymized review" in r["text"]
     assert guidelines.extract_review("<p>We use single-blind peer review.</p>", "u")["types"] == ["Single-anonymised (single-blind)"]
     assert guidelines.extract_review("<p>Manuscripts must not exceed 8000 words.</p>", "u") is None
+
+
+def test_crest_master_list_matching():
+    import asyncio
+    from app.sources import crest
+    rows = [
+        {"key": "JNL_1", "title": "ACTIVE: Journal of Physical Education, Sport, Health and Recreation", "variants": None,
+         "issn": "2252-6773", "eissn": "2460-724X", "status": "Eligible for subsidy", "publisher": "UNNES", "reason": None},
+        {"key": "JNL_2", "title": "African Journal of Research in Mathematics, Science and Technology Education",
+         "variants": "AJRMSTE; African Journal of Research in MST Education", "issn": "1811-7295", "eissn": "2469-7656",
+         "status": "Eligible for subsidy", "publisher": "Taylor & Francis", "reason": None},
+        {"key": "JNL_3", "title": "Journal of Teacher Things", "variants": None, "issn": None, "eissn": "1916-7822",
+         "status": "Delisted", "publisher": None, "reason": "Removed from Scopus"},
+    ]
+    assert crest.match_list(rows, ["2469-7656"], None)["key"] == "JNL_2"                      # by e-ISSN alone
+    assert crest.match_list(rows, [], "Journal of Physical Education, Sport, Health & Recreation")["key"] == "JNL_1"
+    assert crest.match_list(rows, [], "African Journal of Research in MST Education")["key"] == "JNL_2"   # a variant
+    assert crest.match_list(rows, ["0000-0019"], "Something else") is None
+    row = crest.from_list_row(rows[0])
+    assert row["title"] == "Journal of Physical Education, Sport, Health and Recreation" and row["eligible"] is True
+    assert crest.from_list_row(rows[2])["eligible"] is False
+
+    class Lists:   # the desktop's downloaded master list
+        crest = rows
+
+        async def ensure(self):
+            pass
+
+    class EmptySearch:   # the website's search doesn't list it (e.g. beyond its 500 results)
+        async def get_text(self, url, headers=None):
+            return "<table id='tbl_journal_search'><tbody></tbody></table>"
+
+    found = asyncio.run(crest.lookup(EmptySearch(), "African Journal of Research in MST Education", ["1811-7295"], Lists()))
+    assert found["status"] == "found" and found["data"]["eligible"] is True and found["data"]["journal_id"] == "JNL_2"
+    no_title = asyncio.run(crest.lookup(EmptySearch(), None, ["2460-724X"], Lists()))     # ISSN only: no title needed
+    assert no_title["status"] == "found" and no_title["data"]["journal_id"] == "JNL_1"
+    missing = asyncio.run(crest.lookup(EmptySearch(), None, ["0000-0019"], Lists()))
+    assert missing["status"] == "not_found"

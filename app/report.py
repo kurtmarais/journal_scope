@@ -170,7 +170,7 @@ def apc_tile(report: dict) -> dict | None:
 
 
 # Longest wait per source before it is reported as not answering (seconds).
-LIMITS = {"scopus": 30, "crest": 30, "sanlic": 90, "apc": 25, "kanalregister": 60, "journal_site": 75, "guidelines": 60, "sjr": 120, "issn": 20, "discontinued": 150, "hijacked": 40, "retractions": 25}
+LIMITS = {"scopus": 30, "crest": 60, "sanlic": 90, "apc": 25, "kanalregister": 60, "journal_site": 75, "guidelines": 60, "sjr": 120, "issn": 20, "discontinued": 150, "hijacked": 40, "retractions": 25}
 NAMES = {"scopus": scopus.NAME, "crest": crest.NAME, "sanlic": sanlic.NAME, "apc": apc.NAME,
          "kanalregister": kanalregister.NAME, "journal_site": journal_site.NAME,
          "guidelines": guidelines.NAME, "sjr": sjr.NAME, "issn": issn_portal.NAME,
@@ -217,6 +217,7 @@ async def build_report(
     openalex_key: str | None = None,
     sjr_list=None,
     watch=None,
+    crest_list=None,
 ) -> dict:
     query = (query or "").strip()
     issn = normalise_issn(query) if looks_like_issn(query) else None
@@ -324,7 +325,7 @@ async def build_report(
         return await _timed("retractions", retractions.lookup(fetcher, await ids_when_ready()), timings, progress)
 
     crest_r, sanlic_r, site_r, apc_r, guide_r, sjr_r, issn_r, disc_r, retr_r = await asyncio.gather(
-        _timed("crest", crest.lookup(fetcher, search_title, issns), timings, progress),
+        _timed("crest", crest.lookup(fetcher, search_title, issns, crest_list), timings, progress),
         _timed("sanlic", sanlic.lookup(fetcher, search_title, issns), timings, progress),
         site_after_kanal(kanal_task),
         apc_when_ready(),

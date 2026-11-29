@@ -6,7 +6,7 @@ import { apcFromSources, findSaved, flagSources, h, issnRecordIssns, reportTitle
 import { AuthError, Supabase, SyncError } from "./supabase.js";
 import { discover, recordToReport, renderDiscover } from "./discover.js";
 
-const APP_VERSION = "2026.11.16";   // shown at the bottom of the home screen; bump with each phone change
+const APP_VERSION = "2026.11.17";   // shown at the bottom of the home screen; bump with each phone change
 const root = document.getElementById("root");
 const LS = {
   get: (k, d = null) => { try { const v = localStorage.getItem("js." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
@@ -237,7 +237,12 @@ async function quickSearch(query, site, sourceId = null) {
       issns.length && sjrList ? api.select("ref_sjr", { issns: `ov.{${issns.join(",")}}`, limit: "1" }, t).catch(() => []) : Promise.resolve([]),
     ]);
     const norm = normaliseTitle(title);
-    const crest = crestRows[0] || (norm ? (await api.select("ref_crest", { title_norm: `eq.${norm}`, limit: "1" }, t))[0] : null) || null;
+    // CREST: by ISSN, else by title (CREST's "ACTIVE:"-style prefixes ignored), else by a listed title variant
+    const crestNorm = normaliseTitle((title || "").replace(/^\s*(?:active|inactive|discontinued|delisted)\s*:\s*/i, ""));
+    const crest = crestRows[0]
+      || (crestNorm ? (await api.select("ref_crest", { title_norm: `eq.${crestNorm}`, limit: "1" }, t))[0] : null)
+      || (title && title.length > 6 ? (await api.select("ref_crest", { variants: `ilike.*${title.replace(/[*,()]/g, " ").trim()}*`, limit: "1" }, t).catch(() => []))[0] : null)
+      || null;
     const sanlic = sanlicRows[0] || (norm ? (await api.select("ref_sanlic", { title_norm: `eq.${norm}`, limit: "1" }, t))[0] : null) || null;
     const sjr = sjrRows[0] || (norm && sjrList ? (await api.select("ref_sjr", { title_norm: `eq.${norm}`, limit: "2" }, t).catch(() => [])).filter((_, i, a) => a.length === 1)[0] : null) || null;
     const apc = await apcPromise;

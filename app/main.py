@@ -75,7 +75,7 @@ async def run_lookup(q: str, sid: str | None = None, site: str | None = None) ->
 
     return await build_report(app.state.fetcher, q, source_id=sid, site_url=site, scopus_key=key, scopus_token=token,
                               progress=on_progress, openalex_key=app.state.openalex_key(), sjr_list=app.state.sjr,
-                              watch=app.state.watch)
+                              watch=app.state.watch, crest_list=app.state.lists)
 
 
 @app.get("/")
@@ -151,7 +151,8 @@ async def redo_report(uid: str, live: bool = False) -> dict:
     else:
         key, token = app.state.scopus_credentials()
         rep = await build_report(app.state.fetcher, q, scopus_key=key, scopus_token=token,
-                                 openalex_key=app.state.openalex_key(), sjr_list=app.state.sjr, watch=app.state.watch)
+                                 openalex_key=app.state.openalex_key(), sjr_list=app.state.sjr, watch=app.state.watch,
+                                 crest_list=app.state.lists)
     if rep.get("candidates"):
         raise HTTPException(409, f"“{q}” now matches several journals; search for it by ISSN instead.")
     app.state.db.add_report(rep, uid=uid, keep_created=True)

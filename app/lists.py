@@ -16,6 +16,7 @@ from openpyxl import load_workbook
 
 from .fetch import Fetcher
 from .sources import sanlic
+from .sources.crest import title_key as crest_title_key
 from .util import clean_text, normalise_issn, normalise_title
 
 CREST_HOME = "https://db.crest.sun.ac.za/zapublications/"
@@ -76,7 +77,7 @@ def parse_crest_xlsx(path: Path) -> list[dict]:
             if key in seen:
                 continue
             seen.add(key)
-            rows.append({"key": key, "title": title, "title_norm": normalise_title(title),
+            rows.append({"key": key, "title": title, "title_norm": crest_title_key(title),
                          "variants": cell("variants") or None, "publisher": cell("publisher") or None,
                          "issn": issn, "eissn": eissn, "status": cell("status") or None,
                          "reason": cell("reason") or None})
